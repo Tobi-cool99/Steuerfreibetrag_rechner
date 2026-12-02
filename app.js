@@ -349,7 +349,7 @@
     const f = ev.target.files[0]; if (!f) return;
     const buf = await f.arrayBuffer();
     let text = new TextDecoder('utf-8').decode(buf);
-    if (text.includes('�')) text = new TextDecoder('windows-1252').decode(buf); // ältere Excel-/Bank-Exporte
+    if (text.includes('\uFFFD')) text = new TextDecoder('windows-1252').decode(buf); // ältere Excel-/Bank-Exporte
     csvLoad(text); ev.target.value = '';
   });
   $('#csvPasteBtn').addEventListener('click', () => {
