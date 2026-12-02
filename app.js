@@ -81,11 +81,13 @@
       <td><button class="del" title="Entfernen" aria-label="Entfernen">×</button></td></tr>`;
   }
   function positionRow(p) {
-    const n = (f, ph) => `<input class="n" data-f="${f}" inputmode="decimal" value="${showNum(p[f])}" placeholder="${ph}">`;
+    const fifo = Array.isArray(p.lots) && p.lots.length > 0;
+    const n = (f, ph, ro, extra = '') => `<input class="n${extra}" data-f="${f}" inputmode="decimal" value="${showNum(ro ? +(+p[f]).toFixed(4) : p[f])}" placeholder="${ph}"${ro ? ' readonly title="Aus CSV-Import (FIFO). Zum Bearbeiten FIFO-Markierung entfernen."' : ''}>`;
+    const tag = fifo ? `<button class="tag tagbtn" data-unlock title="FIFO-Tranchen verwerfen und manuell bearbeiten">FIFO · ${p.lots.length} Tranche${p.lots.length === 1 ? '' : 'n'} ✕</button>` : '';
     return `<tr data-id="${p.id}">
-      <td><input data-f="name" value="${esc(p.name)}" placeholder="z. B. MSCI World"></td>
+      <td><input data-f="name" value="${esc(p.name)}" placeholder="z. B. MSCI World">${tag}</td>
       <td><select data-f="type">${typeOptions(p.type, false)}</select></td>
-      <td>${n('qty', '0')}</td><td>${n('avg', '0,00')}</td><td>${n('price', '0,00')}</td>
+      <td>${n('qty', '0', fifo)}</td><td>${n('avg', '0,00', fifo)}</td><td>${n('price', '0,00', false, p.priceCheck ? ' check' : '')}</td>
       <td class="num" data-c="value"></td><td class="num" data-c="gv"></td><td class="num" data-c="taxable"></td>
       <td><button class="del" title="Entfernen" aria-label="Entfernen">×</button></td></tr>`;
   }
@@ -105,12 +107,19 @@
       const tr = ev.target.closest('tr[data-id]'); const f = ev.target.dataset.f;
       if (!tr || !f) return;
       const item = state[listKey].find((x) => x.id === tr.dataset.id); if (!item) return;
+      if (ev.target.readOnly) return;
       item[f] = (f === 'name' || f === 'type') ? ev.target.value : parseNum(ev.target.value);
+      if (f === 'price' && item.priceCheck) { delete item.priceCheck; ev.target.classList.remove('check'); }
       update();
     });
     tb.addEventListener('click', (ev) => {
-      if (!ev.target.classList.contains('del')) return;
       const tr = ev.target.closest('tr[data-id]');
+      if (tr && ev.target.closest('[data-unlock]')) {
+        const item = state[listKey].find((x) => x.id === tr.dataset.id);
+        if (item) { item.qty = C.qtyOf(item); item.avg = item.qty ? C.costOf(item) / item.qty : 0; delete item.lots; }
+        renderTables(); update(); return;
+      }
+      if (!ev.target.classList.contains('del')) return;
       state[listKey] = state[listKey].filter((x) => x.id !== tr.dataset.id);
       renderTables(); update();
     });
@@ -139,13 +148,17 @@
     let sumV = 0, sumG = 0;
     for (const p of state.positions) {
       const tr = $(`#positions tr[data-id="${p.id}"]`); if (!tr) continue;
-      const value = p.qty * p.price, gv = p.qty * (p.price - p.avg), t = C.taxablePart(p.type, gv);
+      const q = C.qtyOf(p), value = q * p.price, gv = value - C.costOf(p), t = C.taxablePart(p.type, gv);
       sumV += value; sumG += gv;
       $('[data-c=value]', tr).textContent = eur(value);
       const g = $('[data-c=gv]', tr); g.textContent = eur(gv); g.className = 'num ' + cls(gv);
       const tx = $('[data-c=taxable]', tr); tx.textContent = eur(t); tx.className = 'num ' + cls(t);
     }
     $('#posSum').textContent = state.positions.length ? `Depot ${eur(sumV)} · G/V ${eur(sumG)}` : '';
+    const nCheck = state.positions.filter((p) => p.priceCheck).length;
+    const pc = $('#priceCheck');
+    pc.hidden = !nCheck;
+    pc.innerHTML = nCheck ? `<strong>Bitte aktuelle Kurse eintragen (${nCheck} markiert)</strong>Aus der CSV wurde der letzte Kauf-/Verkaufskurs übernommen – für die Empfehlung brauchst du den heutigen Kurs.` : '';
   }
 
   // ---------- Ergebnis ----------
@@ -238,6 +251,122 @@
   }
 
   function update() { save(); updateComputedCells(); renderResult(); }
+
+  // ---------- CSV-Import ----------
+  const I = window.FBImport;
+  let csv = null; // { header, rows, map, preview }
+
+  function csvLoad(text) {
+    const { rows } = I.parseCSV(text);
+    if (rows.length < 2) { csvMsg('Keine Datenzeilen gefunden.'); return; }
+    csv = { header: rows[0], rows: rows.slice(1), map: I.guessMapping(rows[0]), year: YEAR, types: {} };
+    renderCsvMapping(); csvPreview();
+  }
+  function csvMsg(t) { const el = $('#csvPanel'); el.hidden = false; el.innerHTML = `<div class="callout warn">${esc(t)}</div>`; }
+
+  function renderCsvMapping() {
+    const opts = (sel) => '<option value="-1">— keine —</option>' + csv.header.map((h, i) =>
+      `<option value="${i}"${i === sel ? ' selected' : ''}>${esc(h || `Spalte ${i + 1}`)}</option>`).join('');
+    const fields = I.FIELDS.filter(([k]) => csv.map.mode === 'tx' ? k !== 'cur' : !['date', 'type', 'fee'].includes(k));
+    $('#csvPanel').hidden = false;
+    $('#csvPanel').innerHTML = `
+      <div class="grid" style="margin-top:14px">
+        <label>Inhalt der Datei
+          <select id="csvMode"><option value="tx"${csv.map.mode === 'tx' ? ' selected' : ''}>Transaktionen (Käufe, Sparplan, Verkäufe …)</option>
+          <option value="bestand"${csv.map.mode === 'bestand' ? ' selected' : ''}>Depotbestand (eine Zeile je Position)</option></select></label>
+        ${csv.map.mode === 'tx' ? `<label>Steuerjahr<input id="csvYear" inputmode="numeric" value="${csv.year}"></label>` : ''}
+        ${fields.map(([k, label]) => `<label>${esc(label)}<select data-map="${k}">${opts(csv.map[k])}</select></label>`).join('')}
+      </div>
+      <p class="hint" style="margin:10px 0 0">${csv.rows.length} Zeilen erkannt. Spalten sind automatisch zugeordnet – bei Bedarf korrigieren.</p>
+      <div id="csvPreview"></div>`;
+  }
+
+  function csvPreview() {
+    const r = I.build(csv.rows, csv.map, csv.year);
+    r.positions.forEach((p) => {
+      const ex = findExisting(p);
+      if (!csv.types[p.key]) csv.types[p.key] = ex ? ex.type : p.type;
+    });
+    csv.result = r;
+    const inc = r.realized.filter((x) => x.kind === 'income'), sales = r.realized.filter((x) => x.kind === 'sale');
+    const sum = (a) => a.reduce((t, x) => t + x.amount, 0);
+    $('#csvPreview').innerHTML = `
+      ${r.warnings.length ? `<div class="callout warn"><strong>Hinweise</strong>${r.warnings.slice(0, 6).map(esc).join('<br>')}${r.warnings.length > 6 ? `<br>… und ${r.warnings.length - 6} weitere` : ''}</div>` : ''}
+      <h3>Vorschau: ${r.positions.length} Position${r.positions.length === 1 ? '' : 'en'}</h3>
+      ${r.positions.length ? `<div class="tbl-wrap"><table><thead><tr><th>Name</th><th>Art</th><th class="num">Stück</th><th class="num">Ø Einstand</th><th class="num">Tranchen</th><th class="num">Kurs</th></tr></thead><tbody>
+        ${r.positions.map((p) => `<tr><td>${esc(p.name)}${findExisting(p) ? ' <span class="tag">aktualisiert</span>' : ''}<div class="sub">${esc(p.isin || '')}</div></td>
+          <td><select data-ptype="${esc(p.key)}">${typeOptions(csv.types[p.key], false)}</select></td>
+          <td class="num">${numFmt(p.qty, 4)}</td><td class="num">${eur(p.avg)}</td><td class="num">${p.lots.length}</td>
+          <td class="num">${p.price ? eur(p.price) : '–'}</td></tr>`).join('')}
+        </tbody></table></div>` : '<p class="hint">Keine Positionen erkannt – Spaltenzuordnung prüfen.</p>'}
+      ${csv.map.mode === 'tx' ? `<label class="check" style="margin-top:12px"><input type="checkbox" id="csvRealized" ${r.realized.length ? 'checked' : 'disabled'}>
+        Realisierte Erträge ${csv.year} übernehmen: ${sales.length} Verkäufe (${eur(sum(sales))}), ${inc.length} Ausschüttungen/Zinsen (${eur(sum(inc))})</label>
+        <p class="hint" style="margin:4px 0 0">Ersetzt früher importierte Einträge. Manuell eingetragene bleiben – Doppelungen ggf. löschen.</p>` : ''}
+      <div class="btn-row"><button class="primary" id="csvApply"${r.positions.length || r.realized.length ? '' : ' disabled'}>Übernehmen</button><button id="csvCancel">Abbrechen</button></div>`;
+  }
+
+  function findExisting(p) {
+    return state.positions.find((x) => (p.isin && x.isin && x.isin.toUpperCase() === p.isin.toUpperCase())
+      || (x.name && p.name && x.name.trim().toLowerCase() === p.name.trim().toLowerCase()));
+  }
+
+  function csvApply() {
+    const r = csv.result;
+    const typeByKey = {};
+    for (const p of r.positions) {
+      const type = csv.types[p.key] || p.type;
+      typeByKey[p.key] = type;
+      const ex = findExisting(p);
+      const keepPrice = ex && +ex.price > 0 && !p.priceFromCsv;
+      const np = {
+        id: ex ? ex.id : uid(), name: (ex && ex.name) || p.name, isin: p.isin, type,
+        qty: p.qty, avg: p.avg, price: keepPrice ? ex.price : p.price,
+      };
+      if (csv.map.mode === 'tx') np.lots = p.lots;
+      if (!keepPrice && !p.priceFromCsv) np.priceCheck = true;
+      if (ex) state.positions[state.positions.indexOf(ex)] = np; else state.positions.push(np);
+    }
+    const box = $('#csvRealized');
+    if (box && box.checked) {
+      state.realized = state.realized.filter((x) => x.src !== 'csv');
+      const fmtD = (d) => (d ? d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', timeZone: 'UTC' }) : '');
+      for (const x of r.realized) {
+        const t = typeByKey[x.key] || I.guessType(x.name);
+        const type = x.kind === 'income' && (t === 'aktie' || t === 'sonstige') ? 'zinsdiv' : t;
+        state.realized.push({ id: uid(), src: 'csv', type, amount: Math.round(x.amount * 100) / 100,
+          name: `${x.kind === 'sale' ? 'Verkauf' : 'Ertrag'} ${x.name} ${fmtD(x.date)}`.trim() });
+      }
+    }
+    if (r.positions.some((p) => Math.abs(p.qty - Math.round(p.qty)) > 1e-6)) { state.settings.bruchstuecke = true; renderSettings(); }
+    csvClose();
+    renderTables(); update();
+    $('#positions').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function csvClose() { csv = null; $('#csvPanel').hidden = true; $('#csvPanel').innerHTML = ''; $('#csvText').value = ''; }
+
+  $('#csvFileBtn').addEventListener('click', () => $('#csvFile').click());
+  $('#csvFile').addEventListener('change', async (ev) => {
+    const f = ev.target.files[0]; if (!f) return;
+    const buf = await f.arrayBuffer();
+    let text = new TextDecoder('utf-8').decode(buf);
+    if (text.includes('�')) text = new TextDecoder('windows-1252').decode(buf); // ältere Excel-/Bank-Exporte
+    csvLoad(text); ev.target.value = '';
+  });
+  $('#csvPasteBtn').addEventListener('click', () => {
+    const t = $('#csvText').value.trim();
+    if (t) csvLoad(t); else { $('#csvText').hidden = false; $('#csvText').focus(); }
+  });
+  $('#csvPanel').addEventListener('change', (ev) => {
+    const el = ev.target;
+    if (el.id === 'csvMode') { csv.map.mode = el.value; renderCsvMapping(); csvPreview(); }
+    else if (el.id === 'csvYear') { csv.year = parseInt(el.value, 10) || YEAR; csvPreview(); }
+    else if (el.dataset.map) { csv.map[el.dataset.map] = parseInt(el.value, 10); csv.types = {}; csvPreview(); }
+    else if (el.dataset.ptype) csv.types[el.dataset.ptype] = el.value;
+  });
+  $('#csvPanel').addEventListener('click', (ev) => {
+    if (ev.target.id === 'csvApply') csvApply();
+    if (ev.target.id === 'csvCancel') csvClose();
+  });
 
   // ---------- Import / Export ----------
   $('#btnExport').addEventListener('click', () => {

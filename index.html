@@ -42,6 +42,13 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 input, select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
   border-radius: 8px; padding: 7px 9px; width: 100%; min-width: 0; }
 input[type=checkbox] { width: auto; }
+textarea { font: 13px/1.4 ui-monospace, Menlo, monospace; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px; width: 100%; margin-top: 10px; }
+input.check { border-color: var(--warn); background: var(--warn-soft); }
+input[readonly] { opacity: .75; }
+.tagbtn { border: none; cursor: pointer; margin-top: 4px; }
+.sub { font-size: .75rem; color: var(--muted); }
+button[disabled] { opacity: .5; cursor: default; }
 input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .tbl-wrap { overflow-x: auto; margin: 0 -4px; }
 table { width: 100%; border-collapse: collapse; font-size: .9rem; }
@@ -133,13 +140,26 @@ footer { color: var(--muted); font-size: .8rem; text-align: center; margin-top: 
 
   <section class="card">
     <div class="card-head"><h2>Depot – offene Positionen</h2><span class="tag" id="posSum"></span></div>
-    <p class="hint">Ø-Einstandskurs aus deinem Depot. Achtung: Die Bank verkauft nach FIFO (älteste Anteile zuerst) – im Zweifel Puffer setzen.</p>
+    <p class="hint">Manuell mit Ø-Einstandskurs oder per CSV-Import. Die Bank verkauft nach FIFO (älteste Anteile zuerst) – mit CSV-Transaktionen rechnet der Rechner exakt so, manuell im Zweifel Puffer setzen.</p>
+    <div class="callout warn" id="priceCheck" hidden style="margin:0 0 12px"></div>
     <div class="tbl-wrap"><table id="positions">
       <thead><tr><th>Name</th><th>Art</th><th class="num">Stück</th><th class="num">Ø Einstand</th><th class="num">Kurs aktuell</th>
         <th class="num">Wert</th><th class="num">G/V</th><th class="num">steuerpfl.</th><th></th></tr></thead>
       <tbody></tbody>
     </table></div>
     <div class="btn-row"><button data-add="positions">+ Position</button></div>
+  </section>
+
+  <section class="card">
+    <h2>CSV-Import vom Broker</h2>
+    <p class="hint">Transaktions- oder Depotexport deines Brokers (z. B. Sparplan-Ausführungen). Spalten werden automatisch erkannt. Am besten den kompletten Verlauf seit dem ersten Kauf exportieren – nur dann stimmt FIFO.</p>
+    <div class="btn-row" style="margin-top:0">
+      <button class="primary" id="csvFileBtn">CSV-Datei wählen</button>
+      <button id="csvPasteBtn">CSV-Text einfügen</button>
+      <input type="file" id="csvFile" accept=".csv,text/csv,text/plain" hidden>
+    </div>
+    <textarea id="csvText" hidden rows="5" placeholder="CSV-Inhalt hier einfügen und erneut auf „CSV-Text einfügen“ tippen"></textarea>
+    <div id="csvPanel" hidden></div>
   </section>
 
   <section class="card" id="result"></section>
@@ -160,6 +180,7 @@ footer { color: var(--muted); font-size: .8rem; text-align: center; margin-top: 
   <footer>Vereinfachte Berechnung, keine Steuerberatung. Stand Steuerrecht 2026 (Abgeltungsteuer, Teilfreistellung nach InvStG).</footer>
 </main>
 <script src="calc.js"></script>
+<script src="importer.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

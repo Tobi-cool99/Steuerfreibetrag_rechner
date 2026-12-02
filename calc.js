@@ -86,30 +86,100 @@
   const floorTo = (x, d) => { const f = 10 ** d; return Math.floor(x * f + 1e-9) / f; };
   const ceilTo = (x, d) => { const f = 10 ** d; return Math.ceil(x * f - 1e-9) / f; };
 
-  /** Größtes u in [0, max] mit pred(u) (pred monoton: true → false). */
-  function searchMax(max, d, pred) {
-    if (pred(max)) return max;
-    let lo = 0, hi = max;
+  // ---------- Positionen mit FIFO-Tranchen ----------
+  // Eine Position hat entweder `lots` ([{qty, price}], älteste zuerst) oder qty + avg.
+
+  function lotsOf(p) {
+    if (Array.isArray(p.lots) && p.lots.length) {
+      return p.lots.filter((l) => num(l.qty) > 0).map((l) => ({ qty: num(l.qty), price: num(l.price) }));
+    }
+    return num(p.qty) > 0 ? [{ qty: num(p.qty), price: num(p.avg) }] : [];
+  }
+  function qtyOf(p) { return lotsOf(p).reduce((a, l) => a + l.qty, 0); }
+  function costOf(p) { return lotsOf(p).reduce((a, l) => a + l.qty * l.price, 0); }
+
+  /** Gewinn (roh) beim Verkauf von u Stück nach FIFO. */
+  function gainAt(p, u) {
+    const price = num(p.price);
+    let g = 0, left = u;
+    for (const l of lotsOf(p)) {
+      if (left <= 1e-12) break;
+      const t = Math.min(left, l.qty);
+      g += t * (price - l.price);
+      left -= t;
+    }
+    return g;
+  }
+
+  /** Lineare Abschnitte der FIFO-Gewinnkurve G(u). */
+  function segments(p) {
+    const price = num(p.price);
+    let u0 = 0, g0 = 0;
+    return lotsOf(p).map((l) => {
+      const seg = { u0, g0, q: l.qty, slope: price - l.price };
+      u0 += l.qty; g0 += l.qty * seg.slope;
+      return seg;
+    });
+  }
+
+  /** Extremwerte der Gewinnkurve an den Tranchengrenzen. */
+  function extremes(p) {
+    let gMax = 0, uMax = 0, gMin = 0, uMin = 0;
+    for (const s of segments(p)) {
+      const u = s.u0 + s.q, g = s.g0 + s.q * s.slope;
+      if (g > gMax) { gMax = g; uMax = u; }
+      if (g < gMin) { gMin = g; uMin = u; }
+    }
+    return { gMax, uMax, gMin, uMin };
+  }
+
+  /** Größtes u mit G(u) ≤ A. */
+  function maxUnitsAtMost(p, A, d) {
+    const total = qtyOf(p);
+    let best = 0;
+    for (const s of segments(p)) {
+      const gEnd = s.g0 + s.q * s.slope;
+      if (s.g0 <= A + 1e-9) {
+        best = Math.max(best, s.slope <= 0 ? s.u0 + s.q : s.u0 + Math.min(s.q, (A - s.g0) / s.slope));
+      } else if (gEnd <= A + 1e-9) {
+        best = Math.max(best, s.u0 + s.q);
+      }
+    }
+    if (best >= total - 1e-9) return total;
+    let u = floorTo(best, d);
+    const step = 10 ** -d;
+    for (let i = 0; i < 10000 && u > 0 && gainAt(p, u) > A + 1e-6; i++) u = floorTo(u - step, d);
+    return Math.max(0, u);
+  }
+
+  /** Kleinstes u mit G(u) ≤ A (A < 0), oder null. */
+  function minUnitsAtMost(p, A, d) {
+    const total = qtyOf(p);
+    let found = null;
+    for (const s of segments(p)) {
+      if (s.g0 <= A + 1e-9) { found = s.u0; break; }
+      if (s.slope < 0 && s.g0 + s.q * s.slope <= A + 1e-9) { found = s.u0 + (A - s.g0) / s.slope; break; }
+    }
+    if (found === null) return null;
+    let u = Math.min(total, ceilTo(found, d));
+    const step = 10 ** -d;
+    for (let i = 0; i < 10000 && u < total && gainAt(p, u) > A + 1e-6; i++) u = Math.min(total, ceilTo(u + step, d));
+    return u;
+  }
+
+  /** Größtes a in [lo, hi] mit pred(a); pred(lo) = true, monoton true → false. */
+  function searchAmount(lo, hi, pred) {
+    if (pred(hi)) return hi;
     for (let i = 0; i < 60; i++) {
       const mid = (lo + hi) / 2;
       if (pred(mid)) lo = mid; else hi = mid;
     }
-    return floorTo(lo, d);
-  }
-
-  /** Kleinstes u in [0, max] mit pred(u) (pred monoton: false → true, pred(max) = true). */
-  function searchMin(max, d, pred) {
-    let lo = 0, hi = max;
-    for (let i = 0; i < 60; i++) {
-      const mid = (lo + hi) / 2;
-      if (pred(mid)) hi = mid; else lo = mid;
-    }
-    return Math.min(max, ceilTo(hi, d));
+    return lo;
   }
 
   function validPositions(positions) {
     return positions.filter((p) =>
-      num(p.qty) > 0 && num(p.price) > 0 && TYPES[p.type] && !TYPES[p.type].realizedOnly);
+      qtyOf(p) > 0 && num(p.price) > 0 && TYPES[p.type] && !TYPES[p.type].realizedOnly);
   }
 
   /**
@@ -123,11 +193,11 @@
     const d = decimals(s);
 
     const cands = validPositions(positions)
-      .filter((p) => num(p.price) > num(p.avg))
       .map((p) => {
-        const g = num(p.price) - num(p.avg);
-        return { p, g, score: (g * (1 - typeOf(p.type).tfs)) / num(p.price) };
-      });
+        const ex = extremes(p);
+        return { p, ex, score: (ex.gMax * (1 - typeOf(p.type).tfs)) / (ex.uMax * num(p.price) || 1) };
+      })
+      .filter((c) => c.ex.gMax > EPS);
 
     cands.sort((a, b) => {
       // Offene Aktienverluste können nur Aktiengewinne aufnehmen → Einzelaktien zuerst
@@ -142,21 +212,24 @@
     const steps = [];
     let cur = summarize(realized, sPlan);
     for (const c of cands) {
-      const qty = num(c.p.qty);
-      const sim = (u) => summarize(realized.concat(extra, [{ type: c.p.type, amount: u * c.g }]), sPlan);
-      const u = searchMax(qty, d, (x) => sim(x).taxableIncome <= EPS);
-      if (!(u > 0)) continue;
-      const amount = u * c.g;
-      extra.push({ type: c.p.type, amount });
+      const p = c.p;
+      const ok = (a) => summarize(realized.concat(extra, [{ type: p.type, amount: a }]), sPlan).taxableIncome <= EPS;
+      if (!ok(0)) break;
+      const A = searchAmount(0, c.ex.gMax, ok);
+      const u = maxUnitsAtMost(p, A, d);
+      const amount = gainAt(p, u);
+      if (!(u > 0) || amount <= EPS) continue;
+      extra.push({ type: p.type, amount });
       const next = summarize(realized.concat(extra), sPlan);
+      const qty = qtyOf(p);
       steps.push({
-        id: c.p.id, name: c.p.name, type: c.p.type,
-        units: u, all: u >= qty,
-        saleValue: u * num(c.p.price),
+        id: p.id, name: p.name, type: p.type,
+        units: u, all: u >= qty - 1e-9,
+        saleValue: u * num(p.price),
         gain: amount,
-        taxableGain: taxablePart(c.p.type, amount),
+        taxableGain: taxablePart(p.type, amount),
         fbUsed: next.fbUsed - cur.fbUsed,
-        newAvg: ((qty - u) * num(c.p.avg) + u * num(c.p.price)) / qty,
+        newAvg: (costOf(p) + amount) / qty,
       });
       cur = next;
     }
@@ -180,31 +253,38 @@
     if (base.taxableIncome <= EPS) return { base, after: base, steps, taxSaved: 0, fees: 0 };
 
     const cands = validPositions(positions)
-      .filter((p) => num(p.price) < num(p.avg))
       .map((p) => {
-        const l = num(p.avg) - num(p.price);
-        return { p, l, score: (l * (1 - typeOf(p.type).tfs)) / num(p.price) };
+        const ex = extremes(p);
+        return { p, ex, score: (-ex.gMin * (1 - typeOf(p.type).tfs)) / (ex.uMin * num(p.price) || 1) };
       })
+      .filter((c) => c.ex.gMin < -EPS)
       .sort((a, b) => b.score - a.score);
 
     const extra = [];
     let cur = base;
     for (const c of cands) {
       if (cur.taxableIncome <= EPS) break;
-      const qty = num(c.p.qty);
-      const sim = (u) => summarize(realized.concat(extra, [{ type: c.p.type, amount: -u * c.l }]), s);
-      const all = sim(qty);
-      if (all.taxableIncome >= cur.taxableIncome - EPS) continue; // z. B. Aktienverlust ohne Aktiengewinn
-      const u = all.taxableIncome <= EPS ? searchMin(qty, d, (x) => sim(x).taxableIncome <= EPS) : qty;
+      const p = c.p;
+      const sim = (a) => summarize(realized.concat(extra, [{ type: p.type, amount: a }]), s).taxableIncome;
+      const all = sim(c.ex.gMin);
+      if (all >= cur.taxableIncome - EPS) continue; // z. B. Aktienverlust ohne Aktiengewinn
+      let u;
+      if (all <= EPS) {
+        const A = searchAmount(c.ex.gMin, 0, (a) => sim(a) <= EPS);
+        u = minUnitsAtMost(p, A, d);
+      } else {
+        u = c.ex.uMin;
+      }
       if (!(u > 0)) continue;
-      extra.push({ type: c.p.type, amount: -u * c.l });
+      const amount = gainAt(p, u);
+      extra.push({ type: p.type, amount });
       const next = summarize(realized.concat(extra), s);
       steps.push({
-        id: c.p.id, name: c.p.name, type: c.p.type,
-        units: u, all: u >= qty,
-        saleValue: u * num(c.p.price),
-        loss: u * c.l,
-        taxableLoss: taxablePart(c.p.type, u * c.l),
+        id: p.id, name: p.name, type: p.type,
+        units: u, all: u >= qtyOf(p) - 1e-9,
+        saleValue: u * num(p.price),
+        loss: -amount,
+        taxableLoss: taxablePart(p.type, -amount),
         taxSaved: cur.tax.total - next.tax.total,
       });
       cur = next;
@@ -215,6 +295,6 @@
 
   return {
     TYPES, EPS, taxablePart, taxOn, taxRate, pauschbetrag, freibetragVerfuegbar,
-    summarize, planGains, planLosses,
+    summarize, planGains, planLosses, lotsOf, qtyOf, costOf, gainAt,
   };
 });
