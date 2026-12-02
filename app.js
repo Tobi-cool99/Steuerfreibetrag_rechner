@@ -256,14 +256,31 @@
       state.realized = (state.realized || []).map((x) => ({ ...x, id: x.id || uid() }));
       state.positions = (state.positions || []).map((x) => ({ ...x, id: x.id || uid() }));
       renderAll();
-    } catch (e) { alert('Datei konnte nicht gelesen werden.'); }
+    } catch (e) { $('#btnImport').textContent = 'Datei ungültig'; setTimeout(() => { $('#btnImport').textContent = 'Import'; }, 2500); }
     ev.target.value = '';
   });
-  $('#btnReset').addEventListener('click', () => {
-    if (confirm('Alle Eingaben löschen?')) { state = DEFAULT(); renderAll(); }
+  /** Zweistufige Bestätigung ohne confirm() (funktioniert auch in Sandboxes). */
+  function armed(btn, question, action, needed = () => true) {
+    const label = btn.textContent; let timer = null;
+    btn.addEventListener('click', () => {
+      if (!needed() || btn.dataset.armed) {
+        clearTimeout(timer); delete btn.dataset.armed; btn.textContent = label; action(); return;
+      }
+      btn.dataset.armed = '1'; btn.textContent = question;
+      timer = setTimeout(() => { delete btn.dataset.armed; btn.textContent = label; }, 4000);
+    });
+  }
+  const hasData = () => state.realized.length > 0 || state.positions.length > 0;
+  armed($('#btnReset'), 'Wirklich alles löschen?', () => { state = DEFAULT(); renderAll(); });
+  armed($('#btnDemo'), 'Eingaben ersetzen?', loadDemo, hasData);
+  $('#btnCopy').addEventListener('click', async () => {
+    const b = $('#btnCopy'), old = b.textContent;
+    try { await navigator.clipboard.writeText(JSON.stringify(state)); b.textContent = 'Kopiert ✓'; }
+    catch (e) { b.textContent = 'Kopieren nicht möglich'; }
+    setTimeout(() => { b.textContent = old; }, 2000);
   });
-  $('#btnDemo').addEventListener('click', () => {
-    if ((state.realized.length || state.positions.length) && !confirm('Aktuelle Eingaben durch Beispieldaten ersetzen?')) return;
+
+  function loadDemo() {
     state = DEFAULT();
     state.realized = [
       { id: uid(), name: 'Ausschüttungen Vanguard FTSE All-World', type: 'aktienetf', amount: 310 },
@@ -278,10 +295,12 @@
       { id: uid(), name: 'Einzelaktie ABC', type: 'aktie', qty: 25, avg: 40, price: 46 },
     ];
     renderAll();
-  });
+  }
 
   function renderAll() { renderSettings(); renderTables(); update(); }
 
+  let firstVisit = true;
+  try { firstVisit = localStorage.getItem(KEY) === null; } catch (e) { /* ignorieren */ }
   state = load();
-  renderAll();
+  if (firstVisit) loadDemo(); else renderAll();
 })();
