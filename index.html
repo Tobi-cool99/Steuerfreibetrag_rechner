@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Freibetrag-Rechner</title>
+<style>
+:root {
+  --bg: #f6f7f9; --card: #ffffff; --text: #1b1f24; --muted: #5d6673; --line: #e2e5ea;
+  --accent: #2f6fde; --accent-soft: #e6eefc; --good: #1d8a4e; --good-soft: #e3f4ea;
+  --bad: #c2412d; --bad-soft: #fbe9e6; --warn: #a86a00; --warn-soft: #fdf3e0;
+  --seg-used: #8aa4c8; --seg-plan: #1d8a4e; --seg-free: #e2e5ea;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111418; --card: #1a1e24; --text: #e7eaee; --muted: #9aa3ae; --line: #2c323a;
+    --accent: #6c9ef5; --accent-soft: #1d2a40; --good: #4cc584; --good-soft: #17301f;
+    --bad: #f07b67; --bad-soft: #3a1d18; --warn: #e6a93b; --warn-soft: #34290f;
+    --seg-used: #4d6487; --seg-plan: #4cc584; --seg-free: #2c323a;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111418; --card: #1a1e24; --text: #e7eaee; --muted: #9aa3ae; --line: #2c323a;
+  --accent: #6c9ef5; --accent-soft: #1d2a40; --good: #4cc584; --good-soft: #17301f;
+  --bad: #f07b67; --bad-soft: #3a1d18; --warn: #e6a93b; --warn-soft: #34290f;
+  --seg-used: #4d6487; --seg-plan: #4cc584; --seg-free: #2c323a;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 1.6rem; margin: 0 0 4px; }
+h2 { font-size: 1.1rem; margin: 0 0 12px; }
+h3 { font-size: .95rem; margin: 20px 0 8px; }
+p.lead { color: var(--muted); margin: 0 0 24px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-bottom: 18px; }
+.card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.hint { color: var(--muted); font-size: .85rem; margin: -6px 0 12px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 16px; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: var(--muted); }
+label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
+input, select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 8px; padding: 7px 9px; width: 100%; min-width: 0; }
+input[type=checkbox] { width: auto; }
+input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.tbl-wrap { overflow-x: auto; margin: 0 -4px; }
+table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+th { text-align: left; font-weight: 600; color: var(--muted); font-size: .78rem; text-transform: uppercase;
+  letter-spacing: .03em; padding: 6px 4px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 5px 4px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#realized input[data-f=name], #positions input[data-f=name] { min-width: 150px; }
+#realized select, #positions select { min-width: 170px; }
+#realized input[data-f=amount] { min-width: 100px; text-align: right; }
+#positions input.n { min-width: 80px; text-align: right; }
+.pos { color: var(--good); } .neg { color: var(--bad); }
+button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--card); color: var(--text); padding: 7px 12px; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.del { border: none; background: none; color: var(--muted); font-size: 1.1rem; padding: 2px 8px; }
+button.del:hover { color: var(--bad); }
+.btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.empty { color: var(--muted); text-align: center; padding: 14px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.kpi { background: var(--bg); border-radius: 10px; padding: 12px; }
+.kpi .l { font-size: .78rem; color: var(--muted); }
+.kpi .v { font-size: 1.3rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.bar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: var(--seg-free); }
+.bar div { height: 100%; transition: width .3s; }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: .8rem; color: var(--muted); margin-top: 6px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.callout { border-radius: 10px; padding: 12px 14px; margin: 14px 0 0; }
+.callout.good { background: var(--good-soft); } .callout.bad { background: var(--bad-soft); }
+.callout.warn { background: var(--warn-soft); } .callout.info { background: var(--accent-soft); }
+.callout strong { display: block; margin-bottom: 2px; }
+ul.tips { margin: 0; padding-left: 18px; color: var(--muted); font-size: .88rem; }
+ul.tips li { margin-bottom: 6px; }
+.tag { display: inline-block; font-size: .72rem; padding: 1px 7px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); }
+footer { color: var(--muted); font-size: .8rem; text-align: center; margin-top: 24px; }
+@media (max-width: 600px) { h1 { font-size: 1.3rem; } .card { padding: 14px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Freibetrag-Rechner</h1>
+  <p class="lead">ETFs &amp; Investments eintragen – der Rechner zeigt, wie viel vom Sparer-Pauschbetrag noch frei ist und welche Positionen du verkaufen &amp; direkt zurückkaufen kannst, um ihn steuerfrei auszuschöpfen.</p>
+
+  <section class="card">
+    <h2>Einstellungen</h2>
+    <div class="grid" id="settings">
+      <label>Veranlagung
+        <select data-s="veranlagung">
+          <option value="einzel">Einzeln – 1.000 €</option>
+          <option value="zusammen">Zusammen – 2.000 €</option>
+        </select>
+      </label>
+      <label>Kirchensteuer
+        <select data-s="kist">
+          <option value="0">keine</option>
+          <option value="0.08">8 % (BY, BW)</option>
+          <option value="0.09">9 % (übrige Länder)</option>
+        </select>
+      </label>
+      <label>Freibetrag bei anderen Banken genutzt (€)
+        <input data-s="fbAnderweitig" inputmode="decimal" placeholder="0">
+      </label>
+      <label>Verlustvortrag allgemein (€)
+        <input data-s="vortragAllg" inputmode="decimal" placeholder="0">
+      </label>
+      <label>Verlustvortrag Aktien (€)
+        <input data-s="vortragAktien" inputmode="decimal" placeholder="0">
+      </label>
+      <label>Ordergebühr je Trade (€)
+        <input data-s="gebuehr" inputmode="decimal" placeholder="0">
+      </label>
+      <label>Sicherheitspuffer (€)
+        <input data-s="puffer" inputmode="decimal" placeholder="0">
+      </label>
+      <label class="check"><input type="checkbox" data-s="bruchstuecke"> Bruchstücke handelbar (z. B. Sparplan-Broker)</label>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Bereits realisiert dieses Jahr</h2><span class="tag" id="realizedSum"></span></div>
+    <p class="hint">Verkaufsgewinne/-verluste, Ausschüttungen, Dividenden, Zinsen, Vorabpauschale. Gewinn positiv, Verlust negativ, Bruttobetrag – die Teilfreistellung rechnet das Tool.</p>
+    <div class="tbl-wrap"><table id="realized">
+      <thead><tr><th>Bezeichnung</th><th>Art</th><th class="num">Betrag €</th><th class="num">steuerpfl.</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <div class="btn-row"><button data-add="realized">+ Eintrag</button></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Depot – offene Positionen</h2><span class="tag" id="posSum"></span></div>
+    <p class="hint">Ø-Einstandskurs aus deinem Depot. Achtung: Die Bank verkauft nach FIFO (älteste Anteile zuerst) – im Zweifel Puffer setzen.</p>
+    <div class="tbl-wrap"><table id="positions">
+      <thead><tr><th>Name</th><th>Art</th><th class="num">Stück</th><th class="num">Ø Einstand</th><th class="num">Kurs aktuell</th>
+        <th class="num">Wert</th><th class="num">G/V</th><th class="num">steuerpfl.</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <div class="btn-row"><button data-add="positions">+ Position</button></div>
+  </section>
+
+  <section class="card" id="result"></section>
+
+  <section class="card">
+    <h2>Daten</h2>
+    <p class="hint">Alles bleibt lokal in deinem Browser. Zum Sichern als Datei exportieren.</p>
+    <div class="btn-row" style="margin-top:0">
+      <button id="btnExport">Export (JSON)</button>
+      <button id="btnImport">Import</button>
+      <button id="btnDemo">Beispieldaten laden</button>
+      <button id="btnReset">Alles löschen</button>
+      <input type="file" id="fileImport" accept="application/json,.json" hidden>
+    </div>
+  </section>
+
+  <footer>Vereinfachte Berechnung, keine Steuerberatung. Stand Steuerrecht 2026 (Abgeltungsteuer, Teilfreistellung nach InvStG).</footer>
+</main>
+<script src="calc.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

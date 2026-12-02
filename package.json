@@ -1,0 +1,9 @@
+{
+  "name": "steuerfreibetrag-rechner",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Rechner zur optimalen Nutzung des Sparer-Pauschbetrags mit ETFs und Aktien",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}
